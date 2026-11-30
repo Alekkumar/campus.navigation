@@ -14,6 +14,7 @@ import {
   CheckCircle2,
 } from "lucide-react";
 import {
+  getApproximateCampusCoordinates,
   LOCATIONS,
   LocationGroup,
   LocationItem,
@@ -172,6 +173,15 @@ export default function DirectionsMapModal({
     setError(null);
     if (!keepPreviousRoute) setDirections(null);
     try {
+      const originLocation = locations.find(
+        (location) => location.id === fromId
+      );
+      const destinationLocation = locations.find(
+        (location) => location.id === toId
+      );
+      const mainGateLocation = locations.find(
+        (location) => location.id === "Main-Gate"
+      );
       const res = await fetch("/api/directions", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -179,6 +189,16 @@ export default function DirectionsMapModal({
           originId: fromId,
           destinationId: toId,
           ...(startCoordinates ? { originCoordinates: startCoordinates } : {}),
+          ...(originLocation && destinationLocation && mainGateLocation
+            ? {
+                campusLocationCoordinates: {
+                  origin: getApproximateCampusCoordinates(originLocation),
+                  destination:
+                    getApproximateCampusCoordinates(destinationLocation),
+                  mainGate: getApproximateCampusCoordinates(mainGateLocation),
+                },
+              }
+            : {}),
         }),
       });
       const data = await res.json();

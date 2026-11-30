@@ -51,16 +51,24 @@ interface StoredCustomLandmark {
   mapY: number;
 }
 
+interface StoredLandmarkPosition {
+  id: string;
+  mapX: number;
+  mapY: number;
+}
+
 interface StoredLandmarkEdits {
   version: 1;
   removedIds: string[];
   customLandmarks: StoredCustomLandmark[];
+  movedLandmarks: StoredLandmarkPosition[];
 }
 
 const EMPTY_LANDMARK_EDITS: StoredLandmarkEdits = {
   version: 1,
   removedIds: [],
   customLandmarks: [],
+  movedLandmarks: [],
 };
 
 function isStoredCustomLandmark(value: unknown): value is StoredCustomLandmark {
@@ -82,25 +90,67 @@ function isStoredCustomLandmark(value: unknown): value is StoredCustomLandmark {
   );
 }
 
-function isStoredLandmarkEdits(value: unknown): value is StoredLandmarkEdits {
+function isStoredLandmarkPosition(value: unknown): value is StoredLandmarkPosition {
   if (typeof value !== "object" || value === null) return false;
   const record = value as Record<string, unknown>;
   const knownIds = new Set(LOCATIONS.map((location) => location.id));
-  const customLandmarks = record.customLandmarks;
   return (
-    record.version === 1 &&
-    Array.isArray(record.removedIds) &&
-    record.removedIds.every(
-      (id) =>
-        typeof id === "string" &&
-        id !== "Main-Gate" &&
-        knownIds.has(id)
-    ) &&
-    Array.isArray(customLandmarks) &&
-    customLandmarks.every(isStoredCustomLandmark) &&
-    new Set(customLandmarks.map((location) => location.id)).size ===
-      customLandmarks.length
+    typeof record.id === "string" &&
+    knownIds.has(record.id) &&
+    typeof record.mapX === "number" &&
+    Number.isFinite(record.mapX) &&
+    record.mapX >= 0 &&
+    record.mapX <= 100 &&
+    typeof record.mapY === "number" &&
+    Number.isFinite(record.mapY) &&
+    record.mapY >= 0 &&
+    record.mapY <= 100
   );
+}
+
+function parseStoredLandmarkEdits(value: unknown): StoredLandmarkEdits {
+  if (typeof value !== "object" || value === null) {
+    throw new Error("Saved landmark edits have an unsupported format.");
+  }
+  const record = value as Record<string, unknown>;
+  const knownIds = new Set(LOCATIONS.map((location) => location.id));
+  if (
+    record.version !== 1 ||
+    !Array.isArray(record.removedIds) ||
+    !Array.isArray(record.customLandmarks)
+  ) {
+    throw new Error("Saved landmark edits have an unsupported format.");
+  }
+
+  const removedIds = record.removedIds.filter(
+    (id): id is string =>
+      typeof id === "string" && id !== "Main-Gate" && knownIds.has(id)
+  );
+  const customLandmarks = record.customLandmarks.filter(isStoredCustomLandmark);
+  const movedLandmarkCount = Array.isArray(record.movedLandmarks)
+    ? record.movedLandmarks.length
+    : 0;
+  const movedLandmarks =
+    record.movedLandmarks === undefined
+      ? []
+      : Array.isArray(record.movedLandmarks)
+        ? record.movedLandmarks.filter(isStoredLandmarkPosition)
+        : null;
+
+  if (
+    removedIds.length !== record.removedIds.length ||
+    customLandmarks.length !== record.customLandmarks.length ||
+    new Set(customLandmarks.map((location) => location.id)).size !==
+      customLandmarks.length ||
+    movedLandmarks === null ||
+    movedLandmarks.length !== movedLandmarkCount ||
+    new Set(movedLandmarks.map((location) => location.id)).size !==
+      movedLandmarks.length
+  ) {
+    throw new Error("Saved landmark edits have an unsupported format.");
+  }
+
+  return { version: 1, removedIds, customLandmarks, movedLandmarks };
 }
 
 function createCustomLocation(location: StoredCustomLandmark): LocationItem {
@@ -123,8 +173,16 @@ function createCustomLocation(location: StoredCustomLandmark): LocationItem {
 
 function getVisibleLocations(edits: StoredLandmarkEdits): LocationItem[] {
   const removedIds = new Set(edits.removedIds);
+  const movedPositions = new Map(
+    edits.movedLandmarks.map(({ id, mapX, mapY }) => [id, { mapX, mapY }])
+  );
   return [
-    ...LOCATIONS.filter((location) => !removedIds.has(location.id)),
+    ...LOCATIONS.filter((location) => !removedIds.has(location.id)).map(
+      (location) => {
+        const movedPosition = movedPositions.get(location.id);
+        return movedPosition ? { ...location, ...movedPosition } : location;
+      }
+    ),
     ...edits.customLandmarks.map(createCustomLocation),
   ];
 }
@@ -177,10 +235,7 @@ export default function CampusTourClient() {
       );
       if (savedEdits) {
         const parsedEdits: unknown = JSON.parse(savedEdits);
-        if (!isStoredLandmarkEdits(parsedEdits)) {
-          throw new Error("Saved landmark edits have an unsupported format.");
-        }
-        setLandmarkEdits(parsedEdits);
+        setLandmarkEdits(parseStoredLandmarkEdits(parsedEdits));
       }
     } catch (error) {
       setLandmarkStorageError(
@@ -194,7 +249,13 @@ export default function CampusTourClient() {
   }, []);
 
   useEffect(() => {
-    if (locations.some((location) => location.id === selectedLandmark.id)) {
+    const updatedSelection = locations.find(
+      (location) => location.id === selectedLandmark.id
+    );
+    if (updatedSelection) {
+      if (updatedSelection !== selectedLandmark) {
+        setSelectedLandmark(updatedSelection);
+      }
       return;
     }
     const fallbackLocation = locations[0];
@@ -252,6 +313,37 @@ export default function CampusTourClient() {
     setSelectedLandmark(addedLocation);
     setLandmarkSelectionRequest((request) => request + 1);
     return true;
+  };
+
+  const handleMoveLandmark = (
+    location: LocationItem,
+    coordinates: GeographicCoordinates
+  ): boolean => {
+    if (!isWithinCampusBounds(coordinates)) {
+      setLandmarkStorageError("Choose a point inside the mapped campus area.");
+      return false;
+    }
+
+    const mapPosition = getNormalizedCampusPosition(coordinates);
+    const nextEdits: StoredLandmarkEdits = location.id.startsWith("custom-")
+      ? {
+          ...landmarkEdits,
+          customLandmarks: landmarkEdits.customLandmarks.map((customLandmark) =>
+            customLandmark.id === location.id
+              ? { ...customLandmark, ...mapPosition }
+              : customLandmark
+          ),
+        }
+      : {
+          ...landmarkEdits,
+          movedLandmarks: [
+            ...landmarkEdits.movedLandmarks.filter(
+              (movedLandmark) => movedLandmark.id !== location.id
+            ),
+            { id: location.id, ...mapPosition },
+          ],
+        };
+    return saveLandmarkEdits(nextEdits);
   };
 
   const handleRemoveLandmark = (location: LocationItem): boolean => {
@@ -780,6 +872,7 @@ export default function CampusTourClient() {
                   setIsEditingLandmarks((editing) => !editing)
                 }
                 onAddLandmark={handleAddLandmark}
+                onMoveLandmark={handleMoveLandmark}
                 onRemoveLandmark={handleRemoveLandmark}
                 onRestoreRemovedLandmarks={handleRestoreRemovedLandmarks}
                 onOpenLandmark={() => setViewMode("360")}

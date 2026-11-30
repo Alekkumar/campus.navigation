@@ -2,7 +2,16 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
-import { Check, Eye, Navigation, Pencil, Plus, Trash2, X } from "lucide-react";
+import {
+  Check,
+  Eye,
+  Move,
+  Navigation,
+  Pencil,
+  Plus,
+  Trash2,
+  X,
+} from "lucide-react";
 import type { CircleMarker, Map as LeafletMap } from "leaflet";
 import type { GeographicCoordinates, LocationItem } from "@/lib/constants";
 import {
@@ -21,6 +30,10 @@ interface CampusSatelliteMapProps {
   onToggleEditing: () => void;
   onAddLandmark: (
     name: string,
+    coordinates: GeographicCoordinates
+  ) => boolean;
+  onMoveLandmark: (
+    location: LocationItem,
     coordinates: GeographicCoordinates
   ) => boolean;
   onRemoveLandmark: (location: LocationItem) => boolean;
@@ -100,7 +113,10 @@ function syncLocationMarkers(
           direction: "top",
           offset: [0, -7],
         })
-        .on("click", () => onSelectLandmark(location));
+        .on("click", (event) => {
+          event.originalEvent.stopPropagation();
+          onSelectLandmark(location);
+        });
       marker.addTo(map);
       markers[location.id] = marker;
     } else {
@@ -129,6 +145,7 @@ export default function CampusSatelliteMap({
   onSelectLandmark,
   onToggleEditing,
   onAddLandmark,
+  onMoveLandmark,
   onRemoveLandmark,
   onRestoreRemovedLandmarks,
   onOpenLandmark,
@@ -140,17 +157,21 @@ export default function CampusSatelliteMap({
   const markersRef = useRef<Record<string, CircleMarker>>({});
   const locationsRef = useRef(locations);
   const onSelectLandmarkRef = useRef(onSelectLandmark);
+  const onMoveLandmarkRef = useRef(onMoveLandmark);
   const currentLandmarkRef = useRef(landmark);
   const openPopupRequestRef = useRef(openPopupRequest);
   const isEditingRef = useRef(isEditing);
+  const isMovingLandmarkRef = useRef(false);
   const [pendingCoordinates, setPendingCoordinates] =
     useState<GeographicCoordinates | null>(null);
   const [newLandmarkName, setNewLandmarkName] = useState("");
   const [formError, setFormError] = useState<string | null>(null);
   const [confirmingRemoval, setConfirmingRemoval] = useState(false);
+  const [isMovingLandmark, setIsMovingLandmark] = useState(false);
 
   locationsRef.current = locations;
   onSelectLandmarkRef.current = onSelectLandmark;
+  onMoveLandmarkRef.current = onMoveLandmark;
   currentLandmarkRef.current = landmark;
   openPopupRequestRef.current = openPopupRequest;
   isEditingRef.current = isEditing;
@@ -206,6 +227,20 @@ export default function CampusSatelliteMap({
         if (!isWithinCampusBounds(coordinates)) {
           setPendingCoordinates(null);
           setFormError("Choose a point inside the mapped campus area.");
+          return;
+        }
+
+        if (isMovingLandmarkRef.current) {
+          if (
+            onMoveLandmarkRef.current(
+              currentLandmarkRef.current,
+              coordinates
+            )
+          ) {
+            isMovingLandmarkRef.current = false;
+            setIsMovingLandmark(false);
+            setFormError(null);
+          }
           return;
         }
 
@@ -276,6 +311,8 @@ export default function CampusSatelliteMap({
 
   useEffect(() => {
     if (isEditing) return;
+    isMovingLandmarkRef.current = false;
+    setIsMovingLandmark(false);
     setPendingCoordinates(null);
     setConfirmingRemoval(false);
     setFormError(null);
@@ -310,6 +347,15 @@ export default function CampusSatelliteMap({
     }
   };
 
+  const handleToggleMovingLandmark = () => {
+    const shouldMove = !isMovingLandmark;
+    isMovingLandmarkRef.current = shouldMove;
+    setIsMovingLandmark(shouldMove);
+    setPendingCoordinates(null);
+    setFormError(null);
+    setConfirmingRemoval(false);
+  };
+
   return (
     <div className="relative z-0 isolate flex h-full w-full flex-col sm:flex-row">
       <div className="relative min-h-[260px] flex-1 bg-slate-800">
@@ -340,7 +386,9 @@ export default function CampusSatelliteMap({
         </button>
         {isEditing && (
           <p className="absolute right-2 top-12 z-[1100] rounded-md bg-slate-950/85 px-2.5 py-1.5 text-[11px] text-white shadow">
-            Click the map to add a landmark
+            {isMovingLandmark
+              ? `Click the map to place ${landmark.name}`
+              : "Select a pin to move it, or click the map to add a landmark"}
           </p>
         )}
         <p className="pointer-events-none absolute bottom-4 left-4 z-[1100] max-w-[min(90%,32rem)] rounded-lg border border-white/20 bg-slate-950/85 px-3 py-2 text-[11px] leading-relaxed text-white shadow-lg">
@@ -420,8 +468,22 @@ export default function CampusSatelliteMap({
             </p>
             {isEditing && (
               <p className="mt-2 text-[11px] text-slate-400">
-                Changes are saved only in this browser.
+                Changes are saved in this browser and update all map views.
               </p>
+            )}
+            {isEditing && (
+              <button
+                type="button"
+                onClick={handleToggleMovingLandmark}
+                className={`mt-3 inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-300 ${
+                  isMovingLandmark
+                    ? "border-orange-300 bg-lpu-orange text-white hover:bg-lpu-orange-dark"
+                    : "border-white/20 text-white hover:bg-white/10"
+                }`}
+              >
+                <Move className="h-3.5 w-3.5" />
+                {isMovingLandmark ? "Cancel moving pin" : "Move selected pin"}
+              </button>
             )}
             {isEditing && hasRemovedLandmarks && (
               <button

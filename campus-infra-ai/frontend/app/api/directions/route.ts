@@ -28,6 +28,12 @@ interface DirectionsResponse {
   routeSource: "OpenStreetMap";
 }
 
+interface CampusLocationCoordinates {
+  origin: GeographicCoordinates;
+  destination: GeographicCoordinates;
+  mainGate: GeographicCoordinates;
+}
+
 interface OsrmStep {
   name: string;
   distance: number;
@@ -77,6 +83,22 @@ function isValidCoordinates(value: unknown): value is GeographicCoordinates {
     Number.isFinite(coordinates.longitude) &&
     coordinates.longitude >= -180 &&
     coordinates.longitude <= 180
+  );
+}
+
+function isValidCampusLocationCoordinates(
+  value: unknown
+): value is CampusLocationCoordinates {
+  if (typeof value !== "object" || value === null) return false;
+  const coordinates = value as Record<string, unknown>;
+
+  return (
+    isValidCoordinates(coordinates.origin) &&
+    isWithinCampusBounds(coordinates.origin) &&
+    isValidCoordinates(coordinates.destination) &&
+    isWithinCampusBounds(coordinates.destination) &&
+    isValidCoordinates(coordinates.mainGate) &&
+    isWithinCampusBounds(coordinates.mainGate)
   );
 }
 
@@ -235,9 +257,14 @@ export async function POST(req: NextRequest) {
       originId?: unknown;
       destinationId?: unknown;
       originCoordinates?: unknown;
+      campusLocationCoordinates?: unknown;
     } = await req.json();
-    const { originId, destinationId, originCoordinates: requestedCoordinates } =
-      body;
+    const {
+      originId,
+      destinationId,
+      originCoordinates: requestedCoordinates,
+      campusLocationCoordinates: requestedCampusCoordinates,
+    } = body;
 
     if (typeof originId !== "string" || typeof destinationId !== "string") {
       return NextResponse.json(
@@ -252,6 +279,16 @@ export async function POST(req: NextRequest) {
     ) {
       return NextResponse.json(
         { error: "Your location coordinates are invalid." },
+        { status: 400 }
+      );
+    }
+
+    if (
+      requestedCampusCoordinates !== undefined &&
+      !isValidCampusLocationCoordinates(requestedCampusCoordinates)
+    ) {
+      return NextResponse.json(
+        { error: "Campus landmark coordinates are invalid." },
         { status: 400 }
       );
     }
@@ -278,9 +315,11 @@ export async function POST(req: NextRequest) {
     const hasLiveCoordinates = isValidCoordinates(requestedCoordinates);
     const originCoordinates = hasLiveCoordinates
       ? requestedCoordinates
-      : getApproximateCampusCoordinates(origin);
+      : requestedCampusCoordinates?.origin ??
+        getApproximateCampusCoordinates(origin);
     const originLabel = hasLiveCoordinates ? "Your live location" : origin.name;
     const destinationCoordinates =
+      requestedCampusCoordinates?.destination ??
       getApproximateCampusCoordinates(destination);
     const mainGate = LOCATIONS.find((location) => location.id === "Main-Gate");
     if (!mainGate) {
@@ -291,7 +330,9 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const mainGateCoordinates = getApproximateCampusCoordinates(mainGate);
+    const mainGateCoordinates =
+      requestedCampusCoordinates?.mainGate ??
+      getApproximateCampusCoordinates(mainGate);
     const startsOutsideCampus = !isWithinCampusBounds(originCoordinates);
     const directRouteCoordinates = [originCoordinates, destinationCoordinates];
     const routeAttempts = startsOutsideCampus
