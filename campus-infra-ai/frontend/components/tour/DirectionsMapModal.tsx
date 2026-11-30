@@ -71,6 +71,7 @@ interface DirectionsMapModalProps {
   initialDestinationId?: string;
   locations: LocationItem[];
   locationGroups: LocationGroup[];
+  mainGateCoordinates: GeographicCoordinates;
   onSelectLandmarkOnTour?: (loc: LocationItem) => void;
 }
 
@@ -80,9 +81,14 @@ export default function DirectionsMapModal({
   initialDestinationId,
   locations,
   locationGroups,
+  mainGateCoordinates,
   onSelectLandmarkOnTour,
 }: DirectionsMapModalProps) {
-  const [originId, setOriginId] = useState<string>("Main-Gate");
+  const [originId, setOriginId] = useState<string>(
+    () => locations.find((location) => location.id === "Main-Gate")?.id ??
+      locations[0]?.id ??
+      ""
+  );
   const [destinationId, setDestinationId] = useState<string>(
     initialDestinationId && initialDestinationId !== "Main-Gate"
       ? initialDestinationId
@@ -179,9 +185,6 @@ export default function DirectionsMapModal({
       const destinationLocation = locations.find(
         (location) => location.id === toId
       );
-      const mainGateLocation = locations.find(
-        (location) => location.id === "Main-Gate"
-      );
       const res = await fetch("/api/directions", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -189,13 +192,13 @@ export default function DirectionsMapModal({
           originId: fromId,
           destinationId: toId,
           ...(startCoordinates ? { originCoordinates: startCoordinates } : {}),
-          ...(originLocation && destinationLocation && mainGateLocation
+          ...(originLocation && destinationLocation
             ? {
                 campusLocationCoordinates: {
                   origin: getApproximateCampusCoordinates(originLocation),
                   destination:
                     getApproximateCampusCoordinates(destinationLocation),
-                  mainGate: getApproximateCampusCoordinates(mainGateLocation),
+                  mainGate: mainGateCoordinates,
                 },
               }
             : {}),

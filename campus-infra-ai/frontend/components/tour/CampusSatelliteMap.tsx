@@ -524,12 +524,7 @@ export default function CampusSatelliteMap({
                   Directions
                 </button>
               )}
-              {isEditing && landmark.id === "Main-Gate" && (
-                <p className="w-full text-[11px] text-slate-400">
-                  Main Gate is required for campus routes and cannot be removed.
-                </p>
-              )}
-              {isEditing && landmark.id !== "Main-Gate" && (
+              {isEditing && (
                 confirmingRemoval ? (
                   <div className="flex w-full items-center gap-2">
                     <span className="text-xs text-slate-300">Remove this pin?</span>

@@ -26,6 +26,7 @@ import CampusSatelliteMap from "@/components/tour/CampusSatelliteMap";
 import LandmarkPhotoViewer from "@/components/tour/LandmarkPhotoViewer";
 import DirectionsMapModal from "@/components/tour/DirectionsMapModal";
 import {
+  getApproximateCampusCoordinates,
   getLocationGroups,
   getNormalizedCampusPosition,
   isWithinCampusBounds,
@@ -43,6 +44,13 @@ const TYPE_COLORS: Record<LocationItem["type"], { dot: string; label: string }> 
 };
 
 const LANDMARK_EDITS_STORAGE_KEY = "lpu-campus-landmark-edits-v1";
+const HIDDEN_LOCATION_IDS = new Set([
+  "Sports-Complex",
+  "Robo-Park",
+  "BH-4",
+  "BH-5",
+  "BH-6",
+]);
 
 interface StoredCustomLandmark {
   id: string;
@@ -124,7 +132,7 @@ function parseStoredLandmarkEdits(value: unknown): StoredLandmarkEdits {
 
   const removedIds = record.removedIds.filter(
     (id): id is string =>
-      typeof id === "string" && id !== "Main-Gate" && knownIds.has(id)
+      typeof id === "string" && knownIds.has(id)
   );
   const customLandmarks = record.customLandmarks.filter(isStoredCustomLandmark);
   const movedLandmarkCount = Array.isArray(record.movedLandmarks)
@@ -177,12 +185,21 @@ function getVisibleLocations(edits: StoredLandmarkEdits): LocationItem[] {
     edits.movedLandmarks.map(({ id, mapX, mapY }) => [id, { mapX, mapY }])
   );
   return [
-    ...LOCATIONS.filter((location) => !removedIds.has(location.id)).map(
-      (location) => {
-        const movedPosition = movedPositions.get(location.id);
-        return movedPosition ? { ...location, ...movedPosition } : location;
-      }
-    ),
+    ...LOCATIONS.filter(
+      (location) =>
+        !HIDDEN_LOCATION_IDS.has(location.id) && !removedIds.has(location.id)
+    ).map((location) => {
+      const movedPosition = movedPositions.get(location.id);
+      return {
+        ...location,
+        ...(movedPosition ?? {}),
+        hotspots: location.hotspots.filter(
+          (hotspot) =>
+            !HIDDEN_LOCATION_IDS.has(hotspot.targetId) &&
+            !removedIds.has(hotspot.targetId)
+        ),
+      };
+    }),
     ...edits.customLandmarks.map(createCustomLocation),
   ];
 }
@@ -191,7 +208,13 @@ export default function CampusTourClient() {
   const viewerContainerRef = useRef<HTMLDivElement>(null);
   const landmarksDropdownRef = useRef<HTMLDivElement>(null);
 
-  const [selectedLandmark, setSelectedLandmark] = useState<LocationItem>(LOCATIONS[0]);
+  const [selectedLandmark, setSelectedLandmark] = useState<LocationItem>(() => {
+    const firstVisibleLocation = getVisibleLocations(EMPTY_LANDMARK_EDITS)[0];
+    if (!firstVisibleLocation) {
+      throw new Error("At least one visible campus location is required.");
+    }
+    return firstVisibleLocation;
+  });
   const [landmarkEdits, setLandmarkEdits] =
     useState<StoredLandmarkEdits>(EMPTY_LANDMARK_EDITS);
   const [isLandmarkStorageReady, setIsLandmarkStorageReady] = useState(false);
@@ -227,6 +250,18 @@ export default function CampusTourClient() {
     () => getLocationGroups(routeableLocations),
     [routeableLocations]
   );
+  const mainGateCoordinates = useMemo(() => {
+    const mainGate = LOCATIONS.find((location) => location.id === "Main-Gate");
+    if (!mainGate) {
+      throw new Error("Main Gate is required as the campus routing anchor.");
+    }
+    const movedMainGate = landmarkEdits.movedLandmarks.find(
+      (location) => location.id === mainGate.id
+    );
+    return getApproximateCampusCoordinates(
+      movedMainGate ? { ...mainGate, ...movedMainGate } : mainGate
+    );
+  }, [landmarkEdits.movedLandmarks]);
 
   useEffect(() => {
     try {
@@ -347,12 +382,6 @@ export default function CampusTourClient() {
   };
 
   const handleRemoveLandmark = (location: LocationItem): boolean => {
-    if (location.id === "Main-Gate") {
-      setLandmarkStorageError(
-        "Main Gate is required for campus routes and cannot be removed."
-      );
-      return false;
-    }
     const isCustomLandmark = location.id.startsWith("custom-");
     const nextEdits: StoredLandmarkEdits = isCustomLandmark
       ? {
@@ -1112,7 +1141,7 @@ export default function CampusTourClient() {
                   Hostel &amp; Block Locator
                 </h3>
                 <p className="text-xs text-slate-600 mt-1 leading-relaxed">
-                  Browse hostels, academic blocks, and Uni-Hospital on satellite imagery; building
+                  Browse hostels, academic blocks, and campus facilities on satellite imagery; building
                   pins are approximate, with landmark photos available where licensed sources exist.
                 </p>
               </div>
@@ -1174,6 +1203,7 @@ export default function CampusTourClient() {
         initialDestinationId={selectedLandmark.id}
         locations={routeableLocations}
         locationGroups={routeableLocationGroups}
+        mainGateCoordinates={mainGateCoordinates}
         onSelectLandmarkOnTour={handleSelectLandmark}
       />
     </div>
